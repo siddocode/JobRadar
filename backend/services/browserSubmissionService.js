@@ -12,6 +12,7 @@ const Application = require('../models/Application');
 const Job = require('../models/Job');
 const User = require('../models/User');
 const { tailorCandidateResume } = require('./cvTailorService');
+const { tailorDynamicCv } = require('./cv/dynamicTailor');
 const {
   generateFormBlueprint,
   executeFormBlueprint,
@@ -80,20 +81,45 @@ async function stageApplication(userId, jobId, options = {}) {
   const profile = user.candidateProfile || {};
   const submissionMode = options.submissionMode || 'assisted_browser';
 
-  // Generate tailored resume snapshot
+  // Generate tailored resume snapshot (prefer unified CV Builder Master CV when available)
   let resumeSnapshot = null;
   let tailoredResult = null;
   try {
-    tailoredResult = tailorCandidateResume({
-      candidateProfile: profile,
-      rawCvText: profile.rawCvText || '',
-      job
-    });
-    resumeSnapshot = {
-      tailoredText: JSON.stringify(tailoredResult.tailoredResume || tailoredResult.resume),
-      resumeData: tailoredResult.tailoredResume || tailoredResult.resume,
-      tailoredAt: new Date()
-    };
+    if (user.masterCv?.dynamicCv) {
+      const { output, usedAI } = await tailorDynamicCv({
+        cv: user.masterCv.dynamicCv,
+        company: job.company || '',
+        jobTitle: job.title || '',
+        jobDescription: `${job.title} at ${job.company}\n${job.descriptionHtml || ''}`
+      });
+      tailoredResult = {
+        tailoredResume: output.tailoredCv,
+        atsReport: output.atsReport,
+        changesSummary: output.changesSummary,
+        usedAI
+      };
+      resumeSnapshot = {
+        format: 'dynamic_cv',
+        tailoredText: JSON.stringify(output.tailoredCv),
+        resumeData: output.tailoredCv,
+        atsReport: output.atsReport,
+        changesSummary: output.changesSummary,
+        usedAI,
+        tailoredAt: new Date()
+      };
+    } else {
+      tailoredResult = tailorCandidateResume({
+        candidateProfile: profile,
+        rawCvText: profile.rawCvText || '',
+        job
+      });
+      resumeSnapshot = {
+        format: 'legacy',
+        tailoredText: JSON.stringify(tailoredResult.tailoredResume || tailoredResult.resume),
+        resumeData: tailoredResult.tailoredResume || tailoredResult.resume,
+        tailoredAt: new Date()
+      };
+    }
   } catch (err) {
     console.warn('[SubmissionService] Failed to auto-tailor resume snapshot:', err.message);
   }

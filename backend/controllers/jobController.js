@@ -29,13 +29,17 @@ async function getJobs(req, res) {
       country,
       workMode,
       location,
-      status,
+      status = 'open',
       company,
       techOnly,
       corridor,
       fresherFriendly,
       seniority,
       expMax,
+      onlyEligible,
+      candidateCountry,
+      candidateMonths,
+      candidateHasUSAuth,
       userLat,
       userLng,
       sortBy,
@@ -44,124 +48,162 @@ async function getJobs(req, res) {
       page = 1
     } = req.query;
 
-    const filter = {};
+    const andConditions = [];
+    const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-    // Filter by title keyword (q)
+    // Filter by keyword (q): search across title, company, roleFamily, and description
     if (q && typeof q === 'string' && q.trim()) {
-      const sanitizedQ = q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.title = { $regex: sanitizedQ, $options: 'i' };
+      const sanitizedQ = escapeRx(q.trim());
+      const qRegex = new RegExp(sanitizedQ, 'i');
+      andConditions.push({
+        $or: [
+          { title: qRegex },
+          { company: qRegex },
+          { roleFamily: qRegex },
+          { descriptionHtml: qRegex }
+        ]
+      });
     }
 
-    // Filter by tech roles only (coding, software engineering, AI, DevOps, data, product)
+    // Filter by tech roles only (strict software, engineering, AI/ML, data, DevOps, cloud, cybersecurity, QA, product)
+    // Explicitly excludes false positives like "Business Development", "Sales Development", and "Physical Security & Investigation"
     if (techOnly === 'true' || techOnly === true) {
-      const techRoleRegex = /(engineer|engineering|developer|development|software|swe|coder|coding|programmer|frontend|front-end|backend|back-end|fullstack|full-stack|devops|sre|reliability|cloud|infrastructure|architect|data|machine learning|\bml\b|\bai\b|artificial intelligence|deep learning|\bnlp\b|computer vision|\bllm\b|quality assurance|\bqa\b|\bsdet\b|test|tester|automation|security|cybersecurity|infosec|product manager|technical product|\btpm\b|technical program|tech lead|platform|database|\bdba\b|embedded|firmware|hardware|network|systems|solutions architect|webmaster|sysadmin)/i;
+      const techRoleRegex = /(\bsoftware\b|\bengineer\b|\bengineering\b|\bdeveloper\b|\bswe\b|\bsde\b|\bcoder\b|\bprogrammer\b|\bfrontend\b|\bfront-end\b|\bbackend\b|\bback-end\b|\bfullstack\b|\bfull-stack\b|\bfull\s+stack\b|\bdevops\b|\bsre\b|\bsite\s+reliability\b|\bcloud\b|\binfrastructure\b|\bsolutions?\s+architect\b|\bsystems?\s+architect\b|\bdata\s+(?:scientist|engineer|analyst|architect)\b|\bmachine\s+learning\b|\bml\s+engineer\b|\bai\s+engineer\b|\bartificial\s+intelligence\b|\bdeep\s+learning\b|\bnlp\b|\bcomputer\s+vision\b|\bllm\b|\bqa\b|\bsdet\b|\bquality\s+assurance\b|\btest\s+engineer\b|\bautomation\s+engineer\b|\bcyber\s*security\b|\binfosec\b|\bappsec\b|\bsecurity\s+engineer\b|\bdevsecops\b|\bproduct\s+manager\b|\btechnical\s+product\b|\btpm\b|\btechnical\s+program\b|\btech\s+lead\b|\bplatform\s+engineer\b|\bdba\b|\bdatabase\s+(?:admin|engineer)\b|\bembedded\b|\bfirmware\b|\bnetwork\s+engineer\b|\bsysadmin\b|\bui\/ux\b|\bux\s+(?:designer|researcher)\b|\bproduct\s+designer\b|(?:software|web|app|mobile|application|game|frontend|backend)\s+development)/i;
 
-      if (filter.title) {
-        filter.$and = [
-          { title: filter.title },
-          { title: { $regex: techRoleRegex } }
-        ];
-        delete filter.title;
-      } else {
-        filter.title = { $regex: techRoleRegex };
-      }
+      const nonTechExcludeRegex = /(\bbusiness\s+development\b|\bsales\s+development\b|\bmarket\s+development\b|\btalent\s+development\b|\bpeople\s+development\b|\blearning\s*(?:&|and)\s*development\b|\baccount\s+executive\b|\bsales\s+(?:executive|manager|representative|associate|director|lead|specialist)\b|\binside\s+sales\b|\bfield\s+sales\b|\brecruiter\b|\btalent\s+acquisition\b|\bhuman\s+resources\b|\bhr\s+(?:manager|executive|generalist|partner)\b|\bcluster\s+head\b|\bsecurity\s*(?:&|and)\s*investigation\b|\bloss\s+prevention\b|\bphysical\s+security\b|\bcustomer\s+(?:support|success|care|service)\b|\bchartered\s+accountant\b|\blegal\s+counsel\b|\bpayroll\b|\bwarehouse\b|\bdelivery\s+executive\b|\bfacility\s+manager\b|\breceptionist\b)/i;
+
+      andConditions.push({ title: { $regex: techRoleRegex } });
+      andConditions.push({ title: { $not: nonTechExcludeRegex } });
+      andConditions.push({ roleFamily: { $nin: ['sales_account_executive', 'finance_accounting', 'consulting'] } });
     }
-
-    // Helper to safely append $or clauses without collision
-    const addOrFilter = (conds) => {
-      if (filter.$or) {
-        if (!filter.$and) filter.$and = [];
-        filter.$and.push({ $or: filter.$or });
-        delete filter.$or;
-      }
-      if (filter.$and) {
-        filter.$and.push({ $or: conds });
-      } else {
-        filter.$or = conds;
-      }
-    };
 
     // Filter by city (with multi-name alias support)
     if (city && typeof city === 'string' && city.trim() && city !== 'all') {
       const cLower = city.trim().toLowerCase();
-      let cityRegexPattern = `^${city.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+      let cityRegexPattern = `^${escapeRx(city.trim())}$`;
       if (cLower === 'gurugram' || cLower === 'gurgaon') cityRegexPattern = '^(gurugram|gurgaon)$';
       else if (cLower === 'bengaluru' || cLower === 'bangalore') cityRegexPattern = '^(bengaluru|bangalore)$';
       else if (cLower === 'delhi' || cLower === 'new delhi' || cLower === 'delhi-ncr' || cLower === 'delhi ncr') cityRegexPattern = '^(delhi|new delhi|delhi-ncr|delhi ncr)$';
       else if (cLower === 'noida' || cLower === 'greater noida') cityRegexPattern = '^(noida|greater noida)$';
-      filter.city = { $regex: new RegExp(cityRegexPattern, 'i') };
+      else if (cLower === 'mumbai' || cLower === 'navi mumbai') cityRegexPattern = '^(mumbai|navi mumbai)$';
+      andConditions.push({ city: { $regex: new RegExp(cityRegexPattern, 'i') } });
     }
 
     // Filter by tech corridor (e.g. orr_bellandur, hitec_city, cyber_city, hinjawadi)
     if (corridor && typeof corridor === 'string' && corridor.trim() && corridor !== 'all') {
-      filter.techCorridor = corridor.trim();
+      andConditions.push({ techCorridor: corridor.trim() });
     }
 
-    // Filter by fresher / early career friendly (guarantee senior/staff titles are never returned)
+    // Filter by fresher / early career friendly (never overwrites q or techOnly title filters)
     if (fresherFriendly === 'true' || fresherFriendly === true) {
-      addOrFilter([
-        { fresherFriendly: true },
-        { seniority: 'entry' },
-        { seniority: 'intern' },
-        { expMin: { $lte: 1 } }
-      ]);
-      filter.title = { $not: /\b(staff|principal|architect|tech lead|engineering manager|director|vp|senior|sr\.?)\b/i };
+      andConditions.push({
+        $or: [
+          { fresherFriendly: true },
+          { seniority: { $in: ['entry', 'intern'] } },
+          { expMin: { $ne: null, $lte: 1 } }
+        ]
+      });
+      andConditions.push({
+        title: { $not: /\b(staff|principal|architect|tech lead|engineering manager|director|vp|senior|sr\.?)\b/i }
+      });
     }
 
-    // Filter by seniority ('entry' | 'mid' | 'senior' | 'lead_staff' | 'manager' | 'director_plus')
+    // Filter by seniority ('entry' | 'mid' | 'senior' | 'lead_staff' | 'manager' | 'director_plus' or comma-separated)
     if (seniority && typeof seniority === 'string' && seniority.trim() && seniority !== 'all') {
-      filter.seniority = seniority.trim().toLowerCase();
+      const rawTokens = seniority.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const expanded = new Set();
+      for (const tok of rawTokens) {
+        if (tok === 'senior') {
+          expanded.add('senior');
+          expanded.add('lead_staff');
+        } else {
+          expanded.add(tok);
+        }
+      }
+      const list = Array.from(expanded);
+      andConditions.push(list.length === 1 ? { seniority: list[0] } : { seniority: { $in: list } });
     }
 
     // Filter by max required experience
     if (expMax && !isNaN(parseInt(expMax, 10))) {
       const maxExp = parseInt(expMax, 10);
-      filter.expMin = { $lte: maxExp };
+      andConditions.push({ expMin: { $ne: null, $lte: maxExp } });
+    }
+
+    // Server-side eligibility hard-blocker filtering so pagination & counts stay accurate
+    if (onlyEligible === 'true' || onlyEligible === true) {
+      if (candidateCountry && typeof candidateCountry === 'string' && candidateCountry.trim() && !/^(unspecified|unknown|all)$/i.test(candidateCountry.trim())) {
+        const cc = escapeRx(candidateCountry.trim());
+        const countryAllowed = [
+          { country: { $regex: new RegExp(`^${cc}$`, 'i') } },
+          { country: { $regex: /remote|global|worldwide/i } },
+          { country: null },
+          { country: '' }
+        ];
+        if (candidateHasUSAuth === 'true') {
+          countryAllowed.push({ country: { $regex: /^(united states|us|usa)$/i } });
+        }
+        andConditions.push({ $or: countryAllowed });
+      }
+      if (candidateMonths != null && candidateMonths !== '' && !isNaN(parseInt(candidateMonths, 10))) {
+        const months = parseInt(candidateMonths, 10);
+        if (months < 24) {
+          andConditions.push({ seniority: { $nin: ['senior', 'lead_staff', 'manager', 'director_plus'] } });
+          andConditions.push({
+            $or: [
+              { expMin: null },
+              { expMin: { $exists: false } },
+              { expMin: { $lt: 4 } }
+            ]
+          });
+        }
+      }
     }
 
     // Filter by state
     if (state && typeof state === 'string' && state.trim() && state !== 'all') {
-      const sanitizedState = state.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.state = { $regex: new RegExp(`^${sanitizedState}$`, 'i') };
+      andConditions.push({ state: { $regex: new RegExp(`^${escapeRx(state.trim())}$`, 'i') } });
     }
 
     // Filter by country
     if (country && typeof country === 'string' && country.trim() && country !== 'all') {
-      const sanitizedCountry = country.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.country = { $regex: new RegExp(`^${sanitizedCountry}$`, 'i') };
+      andConditions.push({ country: { $regex: new RegExp(`^${escapeRx(country.trim())}$`, 'i') } });
     }
 
     // Filter by workMode ('onsite' | 'hybrid' | 'remote' | 'unknown')
     if (workMode && typeof workMode === 'string' && workMode.trim() && workMode !== 'all') {
       const mode = workMode.toLowerCase().trim();
       if (['onsite', 'hybrid', 'remote', 'unknown'].includes(mode)) {
-        filter.workMode = mode;
+        andConditions.push({ workMode: mode });
       }
     }
 
     // Filter by raw location text search
     if (location && typeof location === 'string' && location.trim()) {
-      const sanitizedLoc = location.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      addOrFilter([
-        { locationRaw: { $regex: sanitizedLoc, $options: 'i' } },
-        { location: { $regex: sanitizedLoc, $options: 'i' } },
-        { locality: { $regex: sanitizedLoc, $options: 'i' } },
-        { officeName: { $regex: sanitizedLoc, $options: 'i' } }
-      ]);
+      const sanitizedLoc = escapeRx(location.trim());
+      andConditions.push({
+        $or: [
+          { locationRaw: { $regex: sanitizedLoc, $options: 'i' } },
+          { location: { $regex: sanitizedLoc, $options: 'i' } },
+          { locality: { $regex: sanitizedLoc, $options: 'i' } },
+          { officeName: { $regex: sanitizedLoc, $options: 'i' } }
+        ]
+      });
     }
 
     // Filter by status ('open', 'closed', 'all') - default: 'open'
     if (status && status !== 'all') {
       if (['open', 'closed'].includes(status.toLowerCase())) {
-        filter.status = status.toLowerCase();
+        andConditions.push({ status: status.toLowerCase() });
       }
     }
 
-    // Filter by company (case-insensitive regex)
+    // Filter by company (case-insensitive exact match)
     if (company && typeof company === 'string' && company.trim() && company !== 'all') {
-      const sanitizedCompany = company.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.company = { $regex: new RegExp(`^${sanitizedCompany}$`, 'i') };
+      andConditions.push({ company: { $regex: new RegExp(`^${escapeRx(company.trim())}$`, 'i') } });
     }
+
+    const filter = andConditions.length > 0 ? { $and: andConditions } : {};
 
     const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
     const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
@@ -559,7 +601,8 @@ async function getCities(req, res) {
     }
 
     if (country && country !== 'all') {
-      match.country = { $regex: new RegExp(`^${country.trim()}$`, 'i') };
+      const escapedCountry = country.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      match.country = { $regex: new RegExp(`^${escapedCountry}$`, 'i') };
     }
 
     const cityStats = await Job.aggregate([
@@ -670,8 +713,18 @@ async function getCorridors(req, res) {
       return res.status(200).json({ success: true, city: 'all', hubs, corridors: [] });
     }
 
+    const cityLower = city.trim().toLowerCase();
+    const aliasToCanonical = {
+      bangalore: 'bengaluru',
+      gurgaon: 'gurugram',
+      delhi: 'new delhi',
+      'delhi ncr': 'new delhi',
+      'delhi-ncr': 'new delhi',
+      'greater noida': 'noida'
+    };
+    const normalizedCity = aliasToCanonical[cityLower] || cityLower;
     const canonicalKey = Object.keys(techHubCorridors.cities).find(
-      c => c.toLowerCase() === city.trim().toLowerCase()
+      c => c.toLowerCase() === normalizedCity
     );
 
     if (!canonicalKey || !techHubCorridors.cities[canonicalKey]?.corridors) {

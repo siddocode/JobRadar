@@ -279,7 +279,12 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
     }
   };
 
+  const fetchAbortRef = React.useRef(null);
+
   const fetchCompanies = useCallback(async () => {
+    if (fetchAbortRef.current) fetchAbortRef.current.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
     setLoading(true);
     setError(null);
     try {
@@ -301,10 +306,12 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
       params.append('page', String(page));
       params.append('limit', '30');
 
-      const res = await authFetch(`/api/directory/companies?${params.toString()}`);
+      const res = await authFetch(`/api/directory/companies?${params.toString()}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
 
       const data = await res.json();
+      if (controller.signal.aborted) return;
       if (data.success) {
         setCompanies(data.companies || []);
         setTotalCount(data.total || 0);
@@ -313,10 +320,11 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
         throw new Error(data.error || 'Failed to fetch companies');
       }
     } catch (err) {
+      if (err.name === 'AbortError' || controller.signal.aborted) return;
       setError(err.message);
       setCompanies([]);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [selectedCity, hiringFilter, searchQuery, techOnly, page, userLocation, sortByDistance, maxDistanceKm, authFetch]);
 
@@ -325,7 +333,10 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
   }, []);
 
   useEffect(() => {
-    fetchCompanies();
+    const timer = setTimeout(() => {
+      fetchCompanies();
+    }, 200);
+    return () => clearTimeout(timer);
   }, [fetchCompanies]);
 
   // Poll discovery status for either Google Places or OSM

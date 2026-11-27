@@ -4,16 +4,20 @@ const multer = require('multer');
 const jobController = require('../controllers/jobController');
 const { requireAuth, optionalAuth } = require('../middleware/authMiddleware');
 
-// Multer in-memory storage for PDF CV upload (up to 10MB)
+// Multer in-memory storage for PDF/DOCX CV upload (up to 10MB)
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    const isPdf = file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf');
-    if (isPdf) {
+    const lower = (file.originalname || '').toLowerCase();
+    const isPdf = file.mimetype === 'application/pdf' || lower.endsWith('.pdf');
+    const isDocx =
+      file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+      lower.endsWith('.docx');
+    if (isPdf || isDocx) {
       cb(null, true);
     } else {
-      cb(new Error('Only PDF documents are supported for CV upload.'));
+      cb(new Error('Only PDF (.pdf) and Word (.docx) documents are supported for CV upload.'));
     }
   }
 });

@@ -36,6 +36,14 @@ const userSchema = new mongoose.Schema(
     candidateProfile: {
       type: mongoose.Schema.Types.Mixed,
       default: null
+    },
+    masterCv: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
+    },
+    tailoredCvHistory: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: []
     }
   },
   {

@@ -9,7 +9,7 @@ import { useModalScrollLock } from '../utils/useModalScrollLock';
  * and allows reviewing/editing before saving.
  */
 export default function CandidateProfileUploadModal({ isOpen, onClose, onProfileUpdated }) {
-  const { token, isAuthenticated, openAuthModal, candidateProfile, updateCandidateProfile, clearCandidateProfile, user } = useAuth();
+  const { token, isAuthenticated, openAuthModal, candidateProfile, updateCandidateProfile, clearCandidateProfile, setMasterCv, user } = useAuth();
 
   useModalScrollLock(isOpen);
 
@@ -49,12 +49,13 @@ export default function CandidateProfileUploadModal({ isOpen, onClose, onProfile
 
   if (!isOpen) return null;
 
-  // Handle PDF file selection
+  // Handle PDF or DOCX file selection
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
-      if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-        setError('Please select a valid PDF document (.pdf)');
+      const lower = file.name.toLowerCase();
+      if (!lower.endsWith('.pdf') && !lower.endsWith('.docx')) {
+        setError('Please select a valid PDF (.pdf) or Word (.docx) resume');
         return;
       }
       setSelectedFile(file);
@@ -68,8 +69,9 @@ export default function CandidateProfileUploadModal({ isOpen, onClose, onProfile
     setDragOver(false);
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-        setError('Please drop a valid PDF document (.pdf)');
+      const lower = file.name.toLowerCase();
+      if (!lower.endsWith('.pdf') && !lower.endsWith('.docx')) {
+        setError('Please drop a valid PDF (.pdf) or Word (.docx) resume');
         return;
       }
       setSelectedFile(file);
@@ -77,7 +79,7 @@ export default function CandidateProfileUploadModal({ isOpen, onClose, onProfile
     }
   };
 
-  // Upload and parse PDF CV
+  // Upload and parse PDF or DOCX CV using the unified CV Builder engine (/api/cv/extract)
   const handleUploadCv = async () => {
     if (!isAuthenticated || !token) {
       onClose();
@@ -86,7 +88,7 @@ export default function CandidateProfileUploadModal({ isOpen, onClose, onProfile
     }
 
     if (!selectedFile) {
-      setError('Please select a PDF CV to upload');
+      setError('Please select a PDF or DOCX CV to upload');
       return;
     }
 
@@ -94,10 +96,10 @@ export default function CandidateProfileUploadModal({ isOpen, onClose, onProfile
     setError(null);
 
     const formData = new FormData();
-    formData.append('cv', selectedFile);
+    formData.append('file', selectedFile);
 
     try {
-      const res = await fetch('/api/jobs/candidate/parse-cv', {
+      const res = await fetch('/api/cv/extract', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -107,10 +109,11 @@ export default function CandidateProfileUploadModal({ isOpen, onClose, onProfile
       const data = await res.json();
 
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to parse CV PDF');
+        throw new Error(data.error || 'Failed to parse CV file');
       }
 
       setParsedData(data.profile);
+      if (data.masterCv && setMasterCv) setMasterCv(data.masterCv);
       updateCandidateProfile(data.profile);
       if (onProfileUpdated) onProfileUpdated(data.profile);
       setIsEditing(true);
@@ -154,6 +157,7 @@ export default function CandidateProfileUploadModal({ isOpen, onClose, onProfile
       }
 
       setParsedData(data.profile);
+      if (data.masterCv && setMasterCv) setMasterCv(data.masterCv);
       updateCandidateProfile(data.profile);
       if (onProfileUpdated) onProfileUpdated(data.profile);
       setIsEditing(true);
@@ -419,7 +423,7 @@ export default function CandidateProfileUploadModal({ isOpen, onClose, onProfile
                   <input
                     id="cv-file-input"
                     type="file"
-                    accept=".pdf,application/pdf"
+                    accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     style={{ display: 'none' }}
                     onChange={handleFileChange}
                   />
@@ -441,9 +445,9 @@ export default function CandidateProfileUploadModal({ isOpen, onClose, onProfile
                   ) : (
                     <div className="dropzone-prompt">
                       <p className="dropzone-main-text">
-                        <strong>Click to browse</strong> or drag &amp; drop your CV PDF here
+                        <strong>Click to browse</strong> or drag &amp; drop your CV (PDF or DOCX) here
                       </p>
-                      <p className="dropzone-sub-text">Supports standard PDF resumes (up to 10MB)</p>
+                      <p className="dropzone-sub-text">Supports PDF &amp; Word (.docx) resumes up to 10MB</p>
                     </div>
                   )}
                 </div>

@@ -18,6 +18,7 @@ const directoryRoutes = require('./routes/directoryRoutes');
 const authRoutes = require('./routes/authRoutes');
 const applicationRoutes = require('./routes/applicationRoutes');
 const autopilotRoutes = require('./routes/autopilotRoutes');
+const cvRoutes = require('./routes/cvRoutes');
 const jobController = require('./controllers/jobController');
 
 const cookieParser = require('cookie-parser');
@@ -73,7 +74,7 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 app.use(cookieParser());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 // Root endpoint (verifies API is online when opening Render URL directly in browser)
 app.get('/', (req, res) => {
@@ -94,6 +95,7 @@ app.use('/api/jobs', jobRoutes);
 app.use('/api/directory', directoryRoutes);
 app.use('/api/applications', applicationRoutes);
 app.use('/api/autopilot', autopilotRoutes);
+app.use('/api/cv', cvRoutes);
 app.get('/api/cities', jobController.getCities);
 app.get('/api/corridors', jobController.getCorridors);
 app.get('/api/countries', jobController.getCountries);

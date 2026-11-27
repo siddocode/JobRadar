@@ -17,7 +17,7 @@ function setAuthCookie(token, days = 7) {
   document.cookie = `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; expires=${expires}; path=/; SameSite=Lax${secure}`;
   try {
     localStorage.setItem(AUTH_COOKIE_NAME, token);
-  } catch {}
+  } catch { }
 }
 
 function removeAuthCookie() {
@@ -25,7 +25,7 @@ function removeAuthCookie() {
   document.cookie = `${AUTH_COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; SameSite=Lax`;
   try {
     localStorage.removeItem(AUTH_COOKIE_NAME);
-  } catch {}
+  } catch { }
 }
 
 export function AuthProvider({ children }) {
@@ -38,11 +38,12 @@ export function AuthProvider({ children }) {
     try {
       const stored = localStorage.getItem(AUTH_COOKIE_NAME);
       if (stored) return stored;
-    } catch {}
+    } catch { }
     return null;
   });
 
   const [user, setUser] = useState(null);
+  const [masterCv, setMasterCv] = useState(null);
   const [loading, setLoading] = useState(true);
 
   // Modal control
@@ -102,7 +103,7 @@ export function AuthProvider({ children }) {
       } else {
         localStorage.removeItem('jobradar_candidate_profile');
       }
-    } catch {}
+    } catch { }
 
     const currentToken = token || getAuthCookie();
     if (currentToken && newProfile) {
@@ -126,7 +127,7 @@ export function AuthProvider({ children }) {
     setCandidateProfile(null);
     try {
       localStorage.removeItem('jobradar_candidate_profile');
-    } catch {}
+    } catch { }
   }, []);
 
   // Fetch current user if token exists on load
@@ -134,7 +135,7 @@ export function AuthProvider({ children }) {
     if (!authToken) {
       setUser(null);
       setCandidateProfile(null);
-      try { localStorage.removeItem('jobradar_candidate_profile'); } catch {}
+      try { localStorage.removeItem('jobradar_candidate_profile'); } catch { }
       setLoading(false);
       return;
     }
@@ -153,12 +154,12 @@ export function AuthProvider({ children }) {
             setCandidateProfile(data.user.candidateProfile);
             try {
               localStorage.setItem('jobradar_candidate_profile', JSON.stringify(data.user.candidateProfile));
-            } catch {}
+            } catch { }
           } else {
             setCandidateProfile(null);
             try {
               localStorage.removeItem('jobradar_candidate_profile');
-            } catch {}
+            } catch { }
           }
         } else {
           // Token invalid
@@ -166,7 +167,7 @@ export function AuthProvider({ children }) {
           try {
             localStorage.removeItem(AUTH_COOKIE_NAME);
             localStorage.removeItem('jobradar_candidate_profile');
-          } catch {}
+          } catch { }
           setToken(null);
           setUser(null);
           setCandidateProfile(null);
@@ -176,7 +177,7 @@ export function AuthProvider({ children }) {
         try {
           localStorage.removeItem(AUTH_COOKIE_NAME);
           localStorage.removeItem('jobradar_candidate_profile');
-        } catch {}
+        } catch { }
         setToken(null);
         setUser(null);
         setCandidateProfile(null);
@@ -187,7 +188,7 @@ export function AuthProvider({ children }) {
       try {
         localStorage.removeItem(AUTH_COOKIE_NAME);
         localStorage.removeItem('jobradar_candidate_profile');
-      } catch {}
+      } catch { }
       setToken(null);
       setUser(null);
       setCandidateProfile(null);
@@ -204,7 +205,7 @@ export function AuthProvider({ children }) {
       setCandidateProfile(null);
       try {
         localStorage.removeItem('jobradar_candidate_profile');
-      } catch {}
+      } catch { }
       setLoading(false);
     }
   }, [token, loadCurrentUser]);
@@ -259,11 +260,11 @@ export function AuthProvider({ children }) {
 
     // Store in cookie and clean up legacy localStorage
     setAuthCookie(data.token);
-    try { localStorage.removeItem(AUTH_COOKIE_NAME); } catch {}
+    try { localStorage.removeItem(AUTH_COOKIE_NAME); } catch { }
     setToken(data.token);
     setUser(data.user);
     setCandidateProfile(null);
-    try { localStorage.removeItem('jobradar_candidate_profile'); } catch {}
+    try { localStorage.removeItem('jobradar_candidate_profile'); } catch { }
     closeAuthModal();
     return data;
   };
@@ -283,19 +284,19 @@ export function AuthProvider({ children }) {
 
     // Store in cookie and clean up legacy localStorage
     setAuthCookie(data.token);
-    try { localStorage.removeItem(AUTH_COOKIE_NAME); } catch {}
+    try { localStorage.removeItem(AUTH_COOKIE_NAME); } catch { }
     setToken(data.token);
     setUser(data.user);
     if (data.user?.candidateProfile) {
       setCandidateProfile(data.user.candidateProfile);
       try {
         localStorage.setItem('jobradar_candidate_profile', JSON.stringify(data.user.candidateProfile));
-      } catch {}
+      } catch { }
     } else {
       setCandidateProfile(null);
       try {
         localStorage.removeItem('jobradar_candidate_profile');
-      } catch {}
+      } catch { }
     }
     closeAuthModal();
     return data;
@@ -316,19 +317,19 @@ export function AuthProvider({ children }) {
 
     // Store in cookie and clean up legacy localStorage
     setAuthCookie(data.token);
-    try { localStorage.removeItem(AUTH_COOKIE_NAME); } catch {}
+    try { localStorage.removeItem(AUTH_COOKIE_NAME); } catch { }
     setToken(data.token);
     setUser(data.user);
     if (data.user?.candidateProfile) {
       setCandidateProfile(data.user.candidateProfile);
       try {
         localStorage.setItem('jobradar_candidate_profile', JSON.stringify(data.user.candidateProfile));
-      } catch {}
+      } catch { }
     } else {
       setCandidateProfile(null);
       try {
         localStorage.removeItem('jobradar_candidate_profile');
-      } catch {}
+      } catch { }
     }
     closeAuthModal();
     return data;
@@ -340,14 +341,46 @@ export function AuthProvider({ children }) {
     try {
       localStorage.removeItem(AUTH_COOKIE_NAME);
       localStorage.removeItem('jobradar_candidate_profile');
-    } catch {}
+    } catch { }
     setToken(null);
     setUser(null);
     setCandidateProfile(null);
+    setMasterCv(null);
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
-    } catch {}
+    } catch { }
   };
+
+  // Load Master CV globally whenever user is authenticated so every tab shares one source of truth
+  const refreshMasterCv = useCallback(async () => {
+    const currentToken = token || getAuthCookie();
+    if (!currentToken) {
+      setMasterCv(null);
+      return null;
+    }
+    try {
+      const res = await fetch('/api/cv/master', {
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${currentToken}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success) {
+          setMasterCv(data.masterCv || null);
+          return data.masterCv || null;
+        }
+      }
+    } catch { }
+    return null;
+  }, [token]);
+
+  useEffect(() => {
+    if (user && token) {
+      refreshMasterCv();
+    } else {
+      setMasterCv(null);
+    }
+  }, [user, token, refreshMasterCv]);
 
   // Authenticated fetch wrapper
   const authFetch = useCallback(async (url, options = {}) => {
@@ -394,7 +427,10 @@ export function AuthProvider({ children }) {
     authFetch,
     candidateProfile: isAuthenticated ? candidateProfile : null,
     updateCandidateProfile,
-    clearCandidateProfile
+    clearCandidateProfile,
+    masterCv: isAuthenticated ? masterCv : null,
+    setMasterCv,
+    refreshMasterCv
   };
 
   return (

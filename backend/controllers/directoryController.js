@@ -104,6 +104,7 @@ exports.getCompanies = async (req, res) => {
 
     if (techOnly === 'true') {
       companyQuery.isTech = true;
+      companyQuery.category = { $not: /coworking/i };
     }
 
     if (followUp && followUp !== 'all') {
@@ -127,18 +128,38 @@ exports.getCompanies = async (req, res) => {
       }
     }
 
-    // City filter
+    // City filter (supports slug aliases and falls back to Company.city)
     let cityRecord = null;
     if (city && city !== 'all') {
-      cityRecord = await City.findOne({ slug: city.toLowerCase() });
+      const slugRaw = city.trim().toLowerCase();
+      const slugAliases = {
+        bangalore: ['bengaluru', 'bangalore'],
+        bengaluru: ['bengaluru', 'bangalore'],
+        gurugram: ['gurgaon', 'gurugram'],
+        gurgaon: ['gurgaon', 'gurugram'],
+        delhi: ['delhi-ncr', 'delhi', 'new-delhi'],
+        'new-delhi': ['delhi-ncr', 'delhi', 'new-delhi'],
+        'delhi-ncr': ['delhi-ncr', 'delhi', 'new-delhi']
+      };
+      const candidateSlugs = slugAliases[slugRaw] || [slugRaw];
+      cityRecord = await City.findOne({ slug: { $in: candidateSlugs } });
       if (cityRecord) {
         const officesInCity = await Office.find({ cityId: cityRecord._id }, 'companyId');
         const companyIdsInCity = officesInCity.map(o => o.companyId);
+        // Also include companies whose direct city field matches this city
+        const directCityCompanies = await Company.find(
+          { city: { $regex: new RegExp(`^(${candidateSlugs.map(s => s.replace(/-/g, '[-\\s]')).join('|')})$`, 'i') } },
+          '_id'
+        ).lean();
+        const combinedIds = [
+          ...companyIdsInCity,
+          ...directCityCompanies.map(c => c._id)
+        ];
         if (companyQuery._id && companyQuery._id.$in) {
-          const idSet = new Set(companyIdsInCity.map(id => id.toString()));
+          const idSet = new Set(combinedIds.map(id => id.toString()));
           companyQuery._id = { $in: companyQuery._id.$in.filter(id => idSet.has(id.toString())) };
         } else {
-          companyQuery._id = { $in: companyIdsInCity };
+          companyQuery._id = { $in: combinedIds };
         }
       } else {
         return res.status(200).json({

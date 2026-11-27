@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import OverviewView from './components/OverviewView';
 import ApplicationsView from './components/ApplicationsView';
-import CareerProfileView from './components/CareerProfileView';
+import CvStudioView from './components/CvStudioView';
 import AutopilotView from './components/AutopilotView';
 import CompanyDirectory from './components/CompanyDirectory';
 import ReachOutView from './components/ReachOutView';
@@ -72,6 +72,7 @@ export default function App() {
   const [focusApplicationId, setFocusApplicationId] = useState(null);
   const [trackedCompanyIds, setTrackedCompanyIds] = useState(() => new Set());
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [cvStudioStartEditing, setCvStudioStartEditing] = useState(false);
   const [savedJobs, setSavedJobs] = useState(() => {
     try {
       const raw = localStorage.getItem('jobradar_saved_jobs');
@@ -130,6 +131,7 @@ export default function App() {
 
   const [jobs, setJobs] = useState([]);
   const [cities, setCities] = useState([]);
+  const [indiaCities, setIndiaCities] = useState([]);
   const [meta, setMeta] = useState({ total: 0, openTotal: 0, totalInDb: 0, page: 1, limit: 24, totalPages: 1 });
   const [stats, setStats] = useState(null);
 
@@ -221,6 +223,23 @@ export default function App() {
     }
   }, [selectedCountry, statusFilter]);
 
+  // Fetch India hub counts independently so Pan-India pills stay accurate even when viewing Global/US
+  const fetchIndiaCities = useCallback(async () => {
+    try {
+      const params = new URLSearchParams({ country: 'India' });
+      if (statusFilter !== 'all') params.append('status', statusFilter);
+      const res = await fetch(`/api/cities?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success) {
+          setIndiaCities(data.cities || []);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load India hub counts:', err);
+    }
+  }, [statusFilter]);
+
   // Fetch tech corridors dynamically when city changes
   useEffect(() => {
     if (selectedCity && selectedCity !== 'all') {
@@ -268,6 +287,14 @@ export default function App() {
       if (statusFilter !== 'all') params.append('status', statusFilter);
       if (companyFilter !== 'all') params.append('company', companyFilter);
       if (techOnlyJobs) params.append('techOnly', 'true');
+      if (onlyEligibleJobs && isAuthenticated && candidateProfile) {
+        params.append('onlyEligible', 'true');
+        if (candidateProfile.country) params.append('candidateCountry', candidateProfile.country);
+        const totalMos = candidateProfile.totalExperienceMonths ??
+          ((Number(candidateProfile.totalYearsExperience) || 0) * 12 + (Number(candidateProfile.experienceMonths) || 0));
+        params.append('candidateMonths', String(totalMos));
+        if (candidateProfile.hasUSWorkAuth) params.append('candidateHasUSAuth', 'true');
+      }
       if (userLocation && userLocation.lat != null && userLocation.lng != null) {
         params.append('userLat', String(userLocation.lat));
         params.append('userLng', String(userLocation.lng));
@@ -304,7 +331,7 @@ export default function App() {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [searchQuery, selectedCountry, selectedCity, selectedCorridor, experienceLevel, workModeFilter, statusFilter, companyFilter, techOnlyJobs, page, limit, viewMode, userLocation, sortByDistance, maxDistanceKm]);
+  }, [searchQuery, selectedCountry, selectedCity, selectedCorridor, experienceLevel, workModeFilter, statusFilter, companyFilter, techOnlyJobs, onlyEligibleJobs, isAuthenticated, candidateProfile, page, limit, viewMode, userLocation, sortByDistance, maxDistanceKm]);
 
   const fetchDirectoryMeta = useCallback(async () => {
     try {
@@ -441,6 +468,10 @@ export default function App() {
     fetchCities();
   }, [fetchCities]);
 
+  useEffect(() => {
+    fetchIndiaCities();
+  }, [fetchIndiaCities]);
+
 
   // Debounced fetch on filter changes
   useEffect(() => {
@@ -476,11 +507,12 @@ export default function App() {
     setPage(1);
   };
 
-  // Memoize counts for India tech hub pills
+  // Memoize counts for India tech hub pills (always sourced from India cities)
   const hubCityCounts = useMemo(() => {
     const map = {};
     let totalIndia = 0;
-    for (const c of cities) {
+    const sourceCities = indiaCities.length > 0 ? indiaCities : cities;
+    for (const c of sourceCities) {
       if (!c || !c.city) continue;
       const lower = c.city.toLowerCase().trim();
       const count = c.count || 0;
@@ -494,7 +526,7 @@ export default function App() {
     }
     map['all'] = totalIndia;
     return map;
-  }, [cities]);
+  }, [indiaCities, cities]);
 
   // Memoize city counts & structured groups for clear, classy dropdowns
   // Filter cities by selectedCountry to guarantee strict country-city cascading
@@ -550,13 +582,24 @@ export default function App() {
   }, [filteredCities, selectedCountry]);
 
   // Auto-reset city & corridor only once the city list for the *current*
-  // country has actually loaded, otherwise a hub pill click (which changes
-  // country + city together) is immediately undone by the previous list.
+  // country has actually loaded, using alias-aware matching so hub pills
+  // like New Delhi / Gurugram / Bengaluru are never falsely reset.
   useEffect(() => {
     if (citiesCountryRef.current !== selectedCountry) return;
     if (selectedCity && selectedCity !== 'all' && filteredCities.length > 0) {
+      const aliasMap = {
+        bengaluru: ['bengaluru', 'bangalore'],
+        bangalore: ['bengaluru', 'bangalore'],
+        gurugram: ['gurugram', 'gurgaon'],
+        gurgaon: ['gurugram', 'gurgaon'],
+        'new delhi': ['new delhi', 'delhi', 'delhi ncr', 'delhi-ncr'],
+        delhi: ['new delhi', 'delhi', 'delhi ncr', 'delhi-ncr'],
+        noida: ['noida', 'greater noida']
+      };
+      const selLower = selectedCity.toLowerCase();
+      const validNames = aliasMap[selLower] || [selLower];
       const cityExists = filteredCities.some(
-        c => c.city.toLowerCase() === selectedCity.toLowerCase()
+        c => validNames.includes((c.city || '').toLowerCase())
       );
       if (!cityExists) {
         setSelectedCity('all');
@@ -826,8 +869,20 @@ export default function App() {
       });
     }
 
+    if (maxDistanceKm && userLocation) {
+      list.push({
+        id: 'radius',
+        label: 'Radius',
+        value: `Within ${maxDistanceKm} km`,
+        onRemove: () => {
+          setMaxDistanceKm(null);
+          setPage(1);
+        }
+      });
+    }
+
     return list;
-  }, [searchQuery, selectedCountry, selectedCity, selectedCorridor, availableCorridors, experienceLevel, workModeFilter, companyFilter, statusFilter, techOnlyJobs, onlyEligibleJobs, isAuthenticated, candidateProfile]);
+  }, [searchQuery, selectedCountry, selectedCity, selectedCorridor, availableCorridors, experienceLevel, workModeFilter, companyFilter, statusFilter, techOnlyJobs, onlyEligibleJobs, isAuthenticated, candidateProfile, maxDistanceKm, userLocation, setMaxDistanceKm]);
 
   const hasNonDefaultFilters = useMemo(() => {
     return activeFilters.length > 0;
@@ -973,9 +1028,10 @@ export default function App() {
             id="tab-profile"
           >
             <span className="nav-item-icon">
-              <User size={16} />
+              <FileText size={16} />
             </span>
-            <span className="nav-item-text">My Profile</span>
+            <span className="nav-item-text">CV Studio</span>
+            {isAuthenticated && candidateProfile && <span className="nav-item-badge">Ready</span>}
           </button>
 
           <button
@@ -1288,10 +1344,11 @@ export default function App() {
             />
           )}
 
-          {/* View 4: Master Career Profile */}
+          {/* View 4: CV Studio & Master Career Profile */}
           {activeTab === 'profile' && (
-            <CareerProfileView
-              onOpenUploadModal={() => setIsProfileModalOpen(true)}
+            <CvStudioView
+              initialEditMode={cvStudioStartEditing}
+              onClearInitialEditMode={() => setCvStudioStartEditing(false)}
             />
           )}
 
@@ -1372,7 +1429,9 @@ export default function App() {
               <div className="tech-hubs-container">
                 <div className="discover-location-strip">
                   {PRIMARY_TECH_HUBS.map((hub) => {
-                    const isSelected = (hub.key === 'all' && selectedCity === 'all') || selectedCity.toLowerCase() === hub.key.toLowerCase();
+                    const isSelected = hub.key === 'all'
+                      ? (selectedCity === 'all' && selectedCountry === 'India')
+                      : selectedCity.toLowerCase() === hub.key.toLowerCase();
                     const count = hubCityCounts[hub.key] || 0;
                     return (
                       <button
@@ -1761,7 +1820,10 @@ export default function App() {
                             openAuthModal('Please sign in or create an account to upload your CV and match your job eligibility.', 'login');
                             return;
                           }
-                          setIsProfileModalOpen(true);
+                          setCvStudioStartEditing(true);
+                          setActiveTab('profile');
+                          setMobileFiltersOpen(false);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
                         title={
                           !isAuthenticated
@@ -2470,7 +2532,10 @@ export default function App() {
               openAuthModal('Please sign in or create an account to upload your CV and match your job eligibility.', 'login');
               return;
             }
-            setIsProfileModalOpen(true);
+            setEligibilityJob(null);
+            setCvStudioStartEditing(true);
+            setActiveTab('profile');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         />
       )}

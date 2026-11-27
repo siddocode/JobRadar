@@ -6,6 +6,7 @@ const User = require('../models/User');
 const { analyzeJobEligibility } = require('../services/eligibilityAnalyzer');
 const { evaluateCandidateEligibility } = require('../services/eligibilityMatcher');
 const { tailorCandidateResume } = require('../services/cvTailorService');
+const { tailorDynamicCv } = require('../services/cv/dynamicTailor');
 const { generateFormBlueprint } = require('../workers/browserWorker');
 const { dispatchApplication } = require('../services/browserSubmissionService');
 
@@ -288,23 +289,43 @@ async function executeAutopilotPipelineForUser(userId, options = {}) {
       continue;
     }
 
-    // 5. Resume Tailoring (Truthfulness Invariant: highlight verified candidate skills without fabricating credentials)
+    // 5. Resume Tailoring (prefer unified CV Builder Master CV when available)
     let tailoredResume = null;
     let resumeSnapshot = null;
     if (config.autoTailorResume !== false) {
       try {
-        const tailoredRes = tailorCandidateResume({
-          candidateProfile: user.candidateProfile,
-          rawCvText: user.candidateProfile.rawCvText || '',
-          job,
-          jobEligibility
-        });
-        tailoredResume = tailoredRes?.tailoredResume || tailoredRes?.resume || null;
-        resumeSnapshot = {
-          tailoredText: JSON.stringify(tailoredResume),
-          resumeData: tailoredResume,
-          tailoredAt: new Date()
-        };
+        if (user.masterCv?.dynamicCv) {
+          const { output, usedAI } = await tailorDynamicCv({
+            cv: user.masterCv.dynamicCv,
+            company: job.company || '',
+            jobTitle: job.title || '',
+            jobDescription: `${job.title} at ${job.company}\n${job.descriptionHtml || ''}`
+          });
+          tailoredResume = output.tailoredCv;
+          resumeSnapshot = {
+            format: 'dynamic_cv',
+            tailoredText: JSON.stringify(output.tailoredCv),
+            resumeData: output.tailoredCv,
+            atsReport: output.atsReport,
+            changesSummary: output.changesSummary,
+            usedAI,
+            tailoredAt: new Date()
+          };
+        } else {
+          const tailoredRes = tailorCandidateResume({
+            candidateProfile: user.candidateProfile,
+            rawCvText: user.candidateProfile.rawCvText || '',
+            job,
+            jobEligibility
+          });
+          tailoredResume = tailoredRes?.tailoredResume || tailoredRes?.resume || null;
+          resumeSnapshot = {
+            format: 'legacy',
+            tailoredText: JSON.stringify(tailoredResume),
+            resumeData: tailoredResume,
+            tailoredAt: new Date()
+          };
+        }
       } catch (err) {
         console.warn('[Autopilot] CV tailor error:', err.message);
       }
