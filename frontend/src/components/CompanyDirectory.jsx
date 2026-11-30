@@ -75,8 +75,7 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
     setSortByDistance,
     openLocationModal,
     maxDistanceKm,
-    setMaxDistanceKm,
-    clearUserLocation
+    setMaxDistanceKm
   } = useLocation();
   const [personalizeCompany, setPersonalizeCompany] = useState(null);
 
@@ -259,6 +258,11 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
     hiring: 0,
     offices: 0
   });
+  const [scopedCounts, setScopedCounts] = useState({
+    all: null,
+    hiring: null,
+    no_vacancy: null
+  });
 
   // Fetch aggregate numbers from high-speed stats endpoint
   const fetchAggregateMetrics = async () => {
@@ -316,6 +320,9 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
         setCompanies(data.companies || []);
         setTotalCount(data.total || 0);
         setTotalPages(data.totalPages || 1);
+        if (data.counts) {
+          setScopedCounts(data.counts);
+        }
       } else {
         throw new Error(data.error || 'Failed to fetch companies');
       }
@@ -523,13 +530,72 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
     setTechOnly(true);
     setSortByDistance(false);
     setMaxDistanceKm(null);
-    clearUserLocation();
     setPage(1);
   };
 
   const hasActiveFilters = selectedCity !== 'all' || hiringFilter !== 'all'
     || searchQuery.trim() !== '' || !techOnly
-    || Boolean(userLocation) || sortByDistance || maxDistanceKm != null;
+    || sortByDistance || maxDistanceKm != null;
+
+  const selectedCityLabel = useMemo(() => {
+    if (selectedCity === 'all') return '';
+    return cities.find(c => c.slug === selectedCity)?.name
+      || AVAILABLE_INDIAN_HUBS.find(h => h.slug === selectedCity)?.name
+      || selectedCity;
+  }, [selectedCity, cities]);
+
+  const activeFilterChips = useMemo(() => {
+    const chips = [];
+    if (searchQuery.trim()) {
+      chips.push({
+        id: 'search',
+        label: 'Search',
+        value: `"${searchQuery.trim()}"`,
+        onRemove: () => { setSearchQuery(''); setPage(1); }
+      });
+    }
+    if (selectedCity !== 'all') {
+      chips.push({
+        id: 'city',
+        label: 'City',
+        value: selectedCityLabel,
+        onRemove: () => { setSelectedCity('all'); setPage(1); }
+      });
+    }
+    if (hiringFilter !== 'all') {
+      chips.push({
+        id: 'hiring',
+        label: 'Status',
+        value: hiringFilter === 'hiring' ? 'Hiring Now' : 'No Vacancies',
+        onRemove: () => { setHiringFilter('all'); setPage(1); }
+      });
+    }
+    if (!techOnly) {
+      chips.push({
+        id: 'techOnly',
+        label: 'Scope',
+        value: 'All Departments',
+        onRemove: () => { setTechOnly(true); setPage(1); }
+      });
+    }
+    if (maxDistanceKm != null && userLocation) {
+      chips.push({
+        id: 'radius',
+        label: 'Radius',
+        value: `Within ${maxDistanceKm} km`,
+        onRemove: () => { setMaxDistanceKm(null); setPage(1); }
+      });
+    }
+    if (sortByDistance && userLocation) {
+      chips.push({
+        id: 'sort',
+        label: 'Sort',
+        value: `Nearest to ${getShortLocationLabel(userLocation)}`,
+        onRemove: () => { setSortByDistance(false); setPage(1); }
+      });
+    }
+    return chips;
+  }, [searchQuery, selectedCity, selectedCityLabel, hiringFilter, techOnly, maxDistanceKm, sortByDistance, userLocation, setMaxDistanceKm, setSortByDistance]);
 
   // Memoize and sort discovered preview places nearest-to-farthest if user location is set
   const sortedDiscoveredPreview = useMemo(() => {
@@ -684,7 +750,9 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
                   onClick={() => { setHiringFilter('all'); setPage(1); }}
                 >
                   <span>All Companies</span>
-                  {aggregateStats.total > 0 && <span className="pill-badge" style={{ marginLeft: 'auto' }}>{aggregateStats.total}</span>}
+                  <span className="pill-badge" style={{ marginLeft: 'auto' }}>
+                    {scopedCounts.all != null ? scopedCounts.all : aggregateStats.total}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -693,7 +761,9 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
                 >
                   <span className="dot dot-green" />
                   <span>Hiring Now</span>
-                  {aggregateStats.hiring > 0 && <span className="pill-badge" style={{ marginLeft: 'auto' }}>{aggregateStats.hiring}</span>}
+                  <span className="pill-badge" style={{ marginLeft: 'auto' }}>
+                    {scopedCounts.hiring != null ? scopedCounts.hiring : aggregateStats.hiring}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -702,10 +772,34 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
                 >
                   <span className="dot dot-gray" />
                   <span>No Vacancies</span>
-                  {aggregateStats.total > 0 && <span className="pill-badge" style={{ marginLeft: 'auto' }}>{Math.max(0, aggregateStats.total - aggregateStats.hiring)}</span>}
+                  <span className="pill-badge" style={{ marginLeft: 'auto' }}>
+                    {scopedCounts.no_vacancy != null ? scopedCounts.no_vacancy : Math.max(0, aggregateStats.total - aggregateStats.hiring)}
+                  </span>
                 </button>
               </div>
             </div>
+
+            {/* Distance Radius (shown when user location is set) */}
+            {userLocation && (
+              <div className="sidebar-filter-group">
+                <label className="sidebar-group-label">
+                  <Compass size={12} />
+                  <span>Distance Radius</span>
+                </label>
+                <div className="radius-pills-grid">
+                  {[null, 5, 15, 30, 50].map((km) => (
+                    <button
+                      key={km ?? 'any'}
+                      type="button"
+                      className={`radius-pill-btn ${maxDistanceKm === km ? 'active' : ''}`}
+                      onClick={() => { setMaxDistanceKm(km); setPage(1); }}
+                    >
+                      {km == null ? 'Any' : `${km} km`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Preferences: Tech Only */}
             <div className="sidebar-filter-group">
@@ -844,7 +938,7 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
               </button>
               <span className="results-count">
                 Showing <strong>{companies.length}</strong> of <strong>{totalCount}</strong> companies
-                {selectedCity !== 'all' ? ` in ${selectedCity}` : ''}
+                {selectedCity !== 'all' ? ` in ${selectedCityLabel}` : ''}
               </span>
             </div>
 
@@ -893,6 +987,31 @@ export default function CompanyDirectory({ cities = [], onRefreshMeta }) {
               )}
             </div>
           </div>
+
+          {/* Active Filter Chips Bar */}
+          {activeFilterChips.length > 0 && (
+            <div className="active-filters-bar" role="region" aria-label="Active company filters">
+              <div className="active-filters-list">
+                {activeFilterChips.map((chip) => (
+                  <span key={chip.id} className="active-filter-chip">
+                    <span className="chip-label">{chip.label}:</span>
+                    <span className="chip-value">{chip.value}</span>
+                    <button
+                      type="button"
+                      className="chip-remove-btn"
+                      onClick={chip.onRemove}
+                      aria-label={`Remove ${chip.label} filter`}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <button type="button" className="active-filters-clear-btn" onClick={handleResetFilters}>
+                Clear All
+              </button>
+            </div>
+          )}
 
           {/* Content Area */}
           {loading ? (

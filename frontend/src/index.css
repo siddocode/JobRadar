@@ -2712,6 +2712,48 @@ option {
   color: #38bdf8;
 }
 
+/* Compact Pill Grid (Work Mode & Distance Radius) */
+.radius-pills-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.radius-pill-btn {
+  flex: 1 1 auto;
+  min-width: 52px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card-subtle);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.radius-pill-btn:hover {
+  border-color: var(--primary);
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.radius-pill-btn.active {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: rgba(37, 99, 235, 0.09);
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
+[data-theme="dark"] .radius-pill-btn.active {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+}
+
 /* Toggles Stack */
 .sidebar-toggles-stack {
   display: flex;

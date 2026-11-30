@@ -702,11 +702,10 @@ export default function App() {
   }, [selectedCountry, totalCityJobs, cityGroups]);
 
   const workModeOptions = useMemo(() => [
-    { value: 'all', label: 'All Work Modes' },
-    { value: 'onsite', label: 'On-site Work' },
-    { value: 'hybrid', label: 'Hybrid (Office + Remote)' },
-    { value: 'remote', label: 'Remote' },
-    { value: 'unknown', label: 'Unspecified Location' }
+    { value: 'all', label: 'All' },
+    { value: 'onsite', label: 'On-site' },
+    { value: 'hybrid', label: 'Hybrid' },
+    { value: 'remote', label: 'Remote' }
   ], []);
 
   const companyOptions = useMemo(() => {
@@ -1621,24 +1620,49 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Work Mode Filter */}
+                    {/* Distance Radius (when user location is set) */}
+                    {userLocation && (
+                      <div className="sidebar-filter-group">
+                        <label className="sidebar-group-label">
+                          <MapPin size={12} />
+                          <span>Distance Radius</span>
+                        </label>
+                        <div className="radius-pills-grid" role="group" aria-label="Distance radius filter">
+                          {[null, 5, 15, 30, 50].map((km) => (
+                            <button
+                              key={km ?? 'any'}
+                              type="button"
+                              className={`radius-pill-btn ${maxDistanceKm === km ? 'active' : ''}`}
+                              onClick={() => { setMaxDistanceKm(km); setPage(1); }}
+                            >
+                              {km == null ? 'Any' : `${km} km`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Work Mode Filter (1-click pills) */}
                     <div className="sidebar-filter-group">
                       <label className="sidebar-group-label">
                         <Laptop size={12} />
                         <span>Work Mode</span>
                       </label>
-                      <ClassyDropdown
-                        id="filter-workmode-select"
-                        value={workModeFilter}
-                        onChange={(nextMode) => {
-                          setWorkModeFilter(nextMode);
-                          setPage(1);
-                        }}
-                        options={workModeOptions}
-                        placeholder="All Work Modes"
-                        title="Select Work Mode"
-                        icon={<Briefcase size={13} />}
-                      />
+                      <div className="radius-pills-grid" role="group" aria-label="Work mode filter">
+                        {workModeOptions.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            className={`radius-pill-btn ${workModeFilter === opt.value ? 'active' : ''}`}
+                            onClick={() => {
+                              setWorkModeFilter(opt.value);
+                              setPage(1);
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     {/* Experience Level */}

@@ -191,23 +191,28 @@ exports.getCompanies = async (req, res) => {
       ];
     }
 
+    // Snapshot base query (before hiring filter) for accurate scoped facet counts
+    const baseCompanyQuery = { ...companyQuery };
+    if (companyQuery._id && companyQuery._id.$in) {
+      baseCompanyQuery._id = { $in: [...companyQuery._id.$in] };
+    }
+
+    // Fetch open-job company IDs once for both hiring filter and scoped facet counts
+    const hiringCompIds = await Job.distinct('companyId', { status: 'open', companyId: { $ne: null } });
+    const hiringIdSet = new Set(hiringCompIds.map(id => id.toString()));
+
     // Filter by hiring status before querying companies
-    if (hiring === 'hiring' || hiring === 'no_vacancy') {
-      const hiringCompIds = await Job.distinct('companyId', { status: 'open', companyId: { $ne: null } });
-      if (hiring === 'hiring') {
-        if (companyQuery._id && companyQuery._id.$in) {
-          const idSet = new Set(hiringCompIds.map(id => id.toString()));
-          companyQuery._id = { $in: companyQuery._id.$in.filter(id => idSet.has(id.toString())) };
-        } else {
-          companyQuery._id = { $in: hiringCompIds };
-        }
-      } else if (hiring === 'no_vacancy') {
-        if (companyQuery._id && companyQuery._id.$in) {
-          const idSet = new Set(hiringCompIds.map(id => id.toString()));
-          companyQuery._id = { $in: companyQuery._id.$in.filter(id => !idSet.has(id.toString())) };
-        } else {
-          companyQuery._id = { $nin: hiringCompIds };
-        }
+    if (hiring === 'hiring') {
+      if (companyQuery._id && companyQuery._id.$in) {
+        companyQuery._id = { $in: companyQuery._id.$in.filter(id => hiringIdSet.has(id.toString())) };
+      } else {
+        companyQuery._id = { $in: hiringCompIds };
+      }
+    } else if (hiring === 'no_vacancy') {
+      if (companyQuery._id && companyQuery._id.$in) {
+        companyQuery._id = { $in: companyQuery._id.$in.filter(id => !hiringIdSet.has(id.toString())) };
+      } else {
+        companyQuery._id = { $nin: hiringCompIds };
       }
     }
 
@@ -221,16 +226,20 @@ exports.getCompanies = async (req, res) => {
       ? parseFloat(maxDistanceKm)
       : null;
     const useProximity = hasUserLocation && (sortBy === 'distance' || maxDist != null);
-    const isSortByDistance = hasUserLocation && sortBy === 'distance';
 
     const startIndex = (pageNum - 1) * limitNum;
     let total = 0;
     let paginatedCompanies = [];
     const companyDistMap = new Map();
+    let scopedCounts = { all: 0, hiring: 0, no_vacancy: 0 };
 
     if (useProximity) {
-      // 1. Fetch offices with coordinates to determine proximity across all companies
-      const allOffices = await Office.find({ lat: { $ne: null }, lng: { $ne: null } })
+      // 1. Fetch offices with coordinates (strictly scoped to selected city when city filter is active)
+      const officeGeoFilter = { lat: { $ne: null }, lng: { $ne: null } };
+      if (cityRecord) {
+        officeGeoFilter.cityId = cityRecord._id;
+      }
+      const allOffices = await Office.find(officeGeoFilter)
         .select('companyId lat lng')
         .lean();
 
@@ -247,27 +256,40 @@ exports.getCompanies = async (req, res) => {
       }
 
       // Filter by max distance if requested
-      let sortedCompIds = Array.from(companyDistMap.entries())
-        .filter(([cId, d]) => maxDist == null || d <= maxDist)
+      let baseSortedCompIds = Array.from(companyDistMap.entries())
+        .filter(([, d]) => maxDist == null || d <= maxDist)
         .sort((a, b) => a[1] - b[1])
         .map(([cId]) => cId);
 
-      // Intersect with companyQuery._id if already specified
-      if (companyQuery._id && companyQuery._id.$in) {
-        const idSet = new Set(companyQuery._id.$in.map(id => id.toString()));
-        sortedCompIds = sortedCompIds.filter(id => idSet.has(id));
-      } else if (companyQuery._id && companyQuery._id.$nin) {
-        const idSet = new Set(companyQuery._id.$nin.map(id => id.toString()));
-        sortedCompIds = sortedCompIds.filter(id => !idSet.has(id));
+      // Intersect with baseCompanyQuery._id (city / followUp)
+      if (baseCompanyQuery._id && baseCompanyQuery._id.$in) {
+        const idSet = new Set(baseCompanyQuery._id.$in.map(id => id.toString()));
+        baseSortedCompIds = baseSortedCompIds.filter(id => idSet.has(id));
       }
 
-      // Filter against any remaining companyQuery criteria (e.g. name, techOnly, etc.)
-      const matchingCompRecords = await Company.find({
-        ...companyQuery,
-        _id: { $in: sortedCompIds }
+      // Apply remaining baseCompanyQuery criteria (techOnly, search q, etc.)
+      const baseMatchingRecords = await Company.find({
+        ...baseCompanyQuery,
+        _id: { $in: baseSortedCompIds }
       }, '_id').lean();
-      const matchingSet = new Set(matchingCompRecords.map(c => c._id.toString()));
-      sortedCompIds = sortedCompIds.filter(id => matchingSet.has(id));
+      const baseMatchingSet = new Set(baseMatchingRecords.map(c => c._id.toString()));
+      baseSortedCompIds = baseSortedCompIds.filter(id => baseMatchingSet.has(id));
+
+      // Compute accurate scoped counts before applying hiring status filter
+      const scopedHiringCount = baseSortedCompIds.filter(id => hiringIdSet.has(id)).length;
+      scopedCounts = {
+        all: baseSortedCompIds.length,
+        hiring: scopedHiringCount,
+        no_vacancy: Math.max(0, baseSortedCompIds.length - scopedHiringCount)
+      };
+
+      // Apply hiring status filter to the ordered list
+      let sortedCompIds = baseSortedCompIds;
+      if (hiring === 'hiring') {
+        sortedCompIds = baseSortedCompIds.filter(id => hiringIdSet.has(id));
+      } else if (hiring === 'no_vacancy') {
+        sortedCompIds = baseSortedCompIds.filter(id => !hiringIdSet.has(id));
+      }
 
       total = sortedCompIds.length;
       const paginatedIds = sortedCompIds.slice(startIndex, startIndex + limitNum);
@@ -276,13 +298,32 @@ exports.getCompanies = async (req, res) => {
       const compMap = new Map(foundCompanies.map(c => [c._id.toString(), c]));
       paginatedCompanies = paginatedIds.map(id => compMap.get(id)).filter(Boolean);
     } else {
-      // Default query: alphabetical
-      total = await Company.countDocuments(companyQuery);
-      paginatedCompanies = await Company.find(companyQuery)
-        .sort({ name: 1 })
-        .skip(startIndex)
-        .limit(limitNum)
-        .lean();
+      // Default query: alphabetical + scoped counts
+      const hiringQuery = { ...baseCompanyQuery };
+      if (baseCompanyQuery._id && baseCompanyQuery._id.$in) {
+        hiringQuery._id = { $in: baseCompanyQuery._id.$in.filter(id => hiringIdSet.has(id.toString())) };
+      } else {
+        hiringQuery._id = { $in: hiringCompIds };
+      }
+
+      const [baseTotal, baseHiringTotal, filteredTotal, found] = await Promise.all([
+        Company.countDocuments(baseCompanyQuery),
+        Company.countDocuments(hiringQuery),
+        Company.countDocuments(companyQuery),
+        Company.find(companyQuery)
+          .sort({ name: 1 })
+          .skip(startIndex)
+          .limit(limitNum)
+          .lean()
+      ]);
+
+      scopedCounts = {
+        all: baseTotal,
+        hiring: baseHiringTotal,
+        no_vacancy: Math.max(0, baseTotal - baseHiringTotal)
+      };
+      total = filteredTotal;
+      paginatedCompanies = found;
     }
 
     // Attach open jobs and offices ONLY for the paginated slice
@@ -324,22 +365,42 @@ exports.getCompanies = async (req, res) => {
       }
     }
 
-    // Assemble company cards with strictly verified hiring status & distance
+    // Assemble company cards with strictly verified hiring status, city-prioritized offices & distance
+    const targetCityIdStr = cityRecord ? cityRecord._id.toString() : null;
     let processed = paginatedCompanies.map(comp => {
       const cId = comp._id.toString();
       const openJobs = jobsMap[cId] || [];
-      const offices = officesMap[cId] || [];
+      const rawOffices = officesMap[cId] || [];
       const isHiring = openJobs.length > 0;
       const userPipe = userPipelineMap[cId];
+
+      // Prioritize offices in the selected city first, then nearest to userLocation
+      const offices = [...rawOffices].sort((a, b) => {
+        if (targetCityIdStr) {
+          const aMatch = (a.cityId?._id || a.cityId)?.toString() === targetCityIdStr;
+          const bMatch = (b.cityId?._id || b.cityId)?.toString() === targetCityIdStr;
+          if (aMatch !== bMatch) return aMatch ? -1 : 1;
+        }
+        if (hasUserLocation) {
+          const dA = (a.lat != null && a.lng != null) ? (calculateDistanceKm(numUserLat, numUserLng, a.lat, a.lng) ?? Infinity) : Infinity;
+          const dB = (b.lat != null && b.lng != null) ? (calculateDistanceKm(numUserLat, numUserLng, b.lat, b.lng) ?? Infinity) : Infinity;
+          if (dA !== dB) return dA - dB;
+        }
+        return 0;
+      });
 
       let distanceKm = null;
       let nearestOffice = null;
 
       if (hasUserLocation) {
         let minDistance = Infinity;
+        // When a city filter is active, compute distance only from offices in that city (falling back to all offices if none match cityId)
+        const cityOffices = targetCityIdStr
+          ? offices.filter(o => (o.cityId?._id || o.cityId)?.toString() === targetCityIdStr)
+          : offices;
+        const candidateOffices = cityOffices.length > 0 ? cityOffices : offices;
 
-        // Check each office coordinates
-        for (const off of offices) {
+        for (const off of candidateOffices) {
           if (off.lat != null && off.lng != null) {
             const d = calculateDistanceKm(numUserLat, numUserLng, off.lat, off.lng);
             if (d != null && d < minDistance) {
@@ -349,8 +410,8 @@ exports.getCompanies = async (req, res) => {
           }
         }
 
-        // Also check company base coordinates
-        if (comp.latitude != null && comp.longitude != null) {
+        // Also check company base coordinates if no city-specific office coordinates matched
+        if (minDistance === Infinity && comp.latitude != null && comp.longitude != null) {
           const d = calculateDistanceKm(numUserLat, numUserLng, comp.latitude, comp.longitude);
           if (d != null && d < minDistance) {
             minDistance = d;
@@ -401,6 +462,7 @@ exports.getCompanies = async (req, res) => {
       success: true,
       companies: processed,
       total,
+      counts: scopedCounts,
       page: pageNum,
       totalPages: Math.ceil(total / limitNum) || 1,
       userLocationApplied: hasUserLocation

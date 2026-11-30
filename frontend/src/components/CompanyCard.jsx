@@ -106,8 +106,9 @@ export default function CompanyCard({ company, onUpdate, onPersonalize }) {
 
   const { userLocation, getDistanceTo } = useLocation();
 
-  // Primary office location display
-  const primaryOffice = company.offices && company.offices.length > 0 ? company.offices[0] : null;
+  // Primary office location display (backend prioritizes matching city / nearest office as offices[0])
+  const primaryOffice = (company.offices && company.offices.length > 0 ? company.offices[0] : null) || company.nearestOffice || null;
+  const extraOfficesCount = company.offices && company.offices.length > 1 ? company.offices.length - 1 : 0;
   const cityName = primaryOffice?.cityId?.name || '';
   const stateName = primaryOffice?.cityId?.state || '';
   const displayLocation = cityName ? `${cityName}${stateName ? `, ${stateName}` : ''}` : (primaryOffice?.address || 'India');
@@ -344,6 +345,15 @@ export default function CompanyCard({ company, onUpdate, onPersonalize }) {
             <div className="detail-text-col">
               <div className="detail-primary-row">
                 <span className="detail-primary-text">{displayLocation}</span>
+                {extraOfficesCount > 0 && (
+                  <span
+                    className="verified-badge-mini"
+                    style={{ background: 'var(--bg-card-subtle)', color: 'var(--text-muted)', borderColor: 'var(--border-color)' }}
+                    title={company.offices.map(o => o.cityId?.name || o.locality || o.address).filter(Boolean).join(' • ')}
+                  >
+                    +{extraOfficesCount} {extraOfficesCount === 1 ? 'hub' : 'hubs'}
+                  </span>
+                )}
                 {effectiveDistanceKm != null && (
                   <span
                     className="company-distance-badge"
